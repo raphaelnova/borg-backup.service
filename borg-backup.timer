@@ -1,0 +1,9 @@
+[Unit]
+Description=Run Borg Backup Thursday Night
+
+[Timer]
+OnCalendar=Fri *-*-* 02:00:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target
