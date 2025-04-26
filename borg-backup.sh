@@ -1,55 +1,68 @@
 #!/bin/bash
 
-LOG_FILE="/var/log/borg-backup.log"
-FMT='--iso-8601=seconds' # `date` format
+set -o errtrace -o errexit -o nounset -o pipefail
 
+TARGETS=(
+   /home
+   /opt
+   /etc
+)
 # PARTITION
 DISK_PATH="/dev/disk/by-id/usb-StorageModel-0:0" # /dev/sdX
-LUKS_PATH="/dev/disk/by-uuid/00000000-0000-0000-0000-000000000000" # /dev/sdX1
-UUID=00000000-0000-0000-0000-000000000000
-DEVICE_PATH="/dev/disk/by-uuid/${UUID}" # Decrypted FS
+LUKS_PART_PATH="/dev/disk/by-uuid/00000000-0000-0000-0000-000000000000" # /dev/sdX1
+DEVICE_UUID=00000000-0000-0000-0000-000000000000
+DEVICE_PATH="/dev/disk/by-uuid/${DEVICE_UUID}" # Decrypted FS
+
+LOG_FILE="/var/log/borg-backup.log"
+if [[ "${1-default}" == "--dry-run" ]]
+then
+    run () { echo "\$ $*"; }
+    LOG_FILE="${2-./test.log}"
+    echo "Dry-run mode enabled: No changes will be made."
+else
+    run () { eval "$@"; }
+fi
+
+exec 3>&1 1>>"$LOG_FILE" 2>&1
+trap "echo 'ERROR: Borg backup script failed, check $LOG_FILE for details.' >&3" ERR
+
+log () {
+    echo "[$(date +%FT%T)]" $@
+}
+
+log "Starting Borg backup script."
+>>>>>>> 9b49d1f (Refactoring with strict mode, better logging and dry-run mode.)
 
 if [ ! -b "${DEVICE_PATH}" ]
 then
-    echo "[$(date $FMT)] Device UUID=${UUID} not found. Skipping backup." >> "${LOG_FILE}"
+    log "Device UUID=${DEVICE_UUID} not found. Skipping backup."
     exit 1
 fi
 
-MOUNTPOINT="$(findmnt -noTARGET ${DEVICE_PATH})"
-BACKUP_PATH="${MOUNTPOINT}/borg"
-TIMESTAMP=$(date +%F-%H%M%S)
+BACKUP_PATH="$(findmnt -noTARGET ${DEVICE_PATH})/borg"
+ARCHIVE="${BACKUP_PATH}::backup-$(date +%F-%H%M%S)"
 
-{
-    echo "[$(date $FMT)] Backing up data to ${BACKUP_PATH}::backup-${TIMESTAMP}..."
-    borg create --stats "$BACKUP_PATH"::backup-$TIMESTAMP \
-        /home /opt /etc
-    echo "[$(date $FMT)] Backup completed successfully."
+log "Backing up data to $ARCHIVE..."
+run borg create --stats "$ARCHIVE" "${TARGETS[@]}"
+log "Backup completed successfully."
 
-    # Prune old backups
-    # (keep last 7 daily, last 4 weekly, last 6 monthly)
-    borg prune -v --list "$BACKUP_PATH" \
-        --keep-daily=7 \
-        --keep-weekly=4 \
-        --keep-monthly=6
+# Prune old backups
+# (keep last 7 daily, last 4 weekly, last 6 monthly)
+run borg prune -v --list "$BACKUP_PATH" \
+    --keep-daily=7 \
+    --keep-weekly=4 \
+    --keep-monthly=6
 
-    echo "[$(date $FMT)] Pruning completed."
+log "Pruning completed. Removing drive..."
 
-} >> "${LOG_FILE}" 2>&1 || {
+run sync || { log "Sync failed. Exiting."; exit 1; }
+run udisksctl unmount -b $DEVICE_PATH \
+     || { log "Unmount failed. Exiting."; exit 1; }
+run udisksctl lock -b $LUKS_PART_PATH \
+     || { log "LUKS lock failed. Exiting."; exit 1; }
+run udisksctl power-off -b $DISK_PATH \
+     || { log "Disk power-off failed. Exiting."; exit 1; }
 
-    echo "[$(date $FMT)] Backup FAILED!" >> "${LOG_FILE}"
-    exit 1
-}
-
-echo "[$(date $FMT)] Removing drive..."
-
-sync || { echo "[$(date $FMT)] Sync failed. Exiting." >> "${LOG_FILE}"; exit 1; }
-udisksctl unmount -b $DEVICE_PATH \
-     || { echo "[$(date $FMT)] Unmount failed. Exiting." >> "${LOG_FILE}"; exit 1; }
-udisksctl lock -b $LUKS_PATH \
-     || { echo "[$(date $FMT)] LUKS lock failed. Exiting." >> "${LOG_FILE}"; exit 1; }
-udisksctl power-off -b $DISK_PATH \
-     || { echo "[$(date $FMT)] Disk power-off failed. Exiting." >> "${LOG_FILE}"; exit 1; }
-
-echo "[$(date $FMT)] Drive removed safely."
+log "Drive removed safely."
 
 exit 0
