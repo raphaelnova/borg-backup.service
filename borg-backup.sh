@@ -23,8 +23,32 @@ else
     run () { eval "$@"; }
 fi
 
+notify_user () {
+    USERNAME="$1"
+    TITLE="$2"
+    MESSAGE="$3"
+    USER_ID=$(id -u "$USERNAME")
+    DISPLAY_ENV=$(sudo -u "$USERNAME" echo $DISPLAY)
+    GNOME_PID=$(pgrep -u "$USERNAME" gnome-session | head -1 | tr -d '\n')
+    DBUS_SESSION_BUS_ADDRESS=$(
+        sudo -u "$USERNAME" grep -z DBUS_SESSION_BUS_ADDRESS /proc/$GNOME_PID/environ \
+        | tr -d '\0' \
+        | cut -d= -f2-)
+
+    sudo -u "$USERNAME" DISPLAY=$DISPLAY_ENV DBUS_SESSION_BUS_ADDRESS=$DBUS_SESSION_BUS_ADDRESS \
+        notify-send \
+            -u critical \
+            --icon=/usr/share/icons/Yaru/24x24/apps/error-app.png \
+            "$TITLE" "$MESSAGE"
+}
+
 exec 3>&1 1>>"$LOG_FILE" 2>&1
-trap "echo 'ERROR: Borg backup script failed, check $LOG_FILE for details.' >&3" ERR
+
+err_report () {
+  echo 'ERROR: Borg backup script failed, check $LOG_FILE for details.' >&3
+  notify_user raphael "Borg Backup" "Backup failed! Check the logs for more details."
+}
+trap '[ "$?" -eq 0 ] || err_report' ERR EXIT INT TERM
 
 log () {
     echo "[$(date +%FT%T)]" $@
