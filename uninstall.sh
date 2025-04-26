@@ -6,9 +6,10 @@ if [[ $EUID -ne 0 ]]; then
 fi
 
 systemctl disable --now borg-backup.timer
-rm -f /usr/local/bin/borg-backup.sh \
-      /etc/systemd/system/borg-backup.service \
-      /etc/systemd/system/borg-backup.timer
+rm -vf /usr/local/bin/borg-backup.sh \
+       /etc/systemd/system/borg-backup.service \
+       /etc/systemd/system/borg-backup.timer \
+       /etc/profile.d/borg-export-dbus.sh
 systemctl daemon-reload
 
 echo "Borg Backup systemd setup removed."

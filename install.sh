@@ -3,6 +3,7 @@
 SCRIPT_DEST="/usr/local/bin/borg-backup.sh"
 SERVICE_DEST="/etc/systemd/system/borg-backup.service"
 TIMER_DEST="/etc/systemd/system/borg-backup.timer"
+DBUS_DEST="/etc/profile.d/borg-export-dbus.sh"
 
 if [[ $EUID -ne 0 ]]; then
     echo "This script must be run as root. Try: sudo $0"
@@ -14,6 +15,7 @@ echo "Installing backup script..."
 install -v -m 750 -o root -g root borg-backup.sh "$SCRIPT_DEST"
 install -v -m 644 -o root -g root borg-backup.service "$SERVICE_DEST"
 install -v -m 644 -o root -g root borg-backup.timer "$TIMER_DEST"
+install -v -m 644 -o root -g root borg-export-dbus.sh "$DBUS_DEST"
 
 echo "Reloading systemd daemon..."
 systemctl daemon-reload

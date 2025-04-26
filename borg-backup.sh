@@ -27,19 +27,16 @@ notify_user () {
     USERNAME="$1"
     TITLE="$2"
     MESSAGE="$3"
-    USER_ID=$(id -u "$USERNAME")
-    DISPLAY_ENV=$(sudo -u "$USERNAME" echo $DISPLAY)
-    GNOME_PID=$(pgrep -u "$USERNAME" gnome-session | head -1 | tr -d '\n')
-    DBUS_SESSION_BUS_ADDRESS=$(
-        sudo -u "$USERNAME" grep -z DBUS_SESSION_BUS_ADDRESS /proc/$GNOME_PID/environ \
-        | tr -d '\0' \
-        | cut -d= -f2-)
 
-    sudo -u "$USERNAME" DISPLAY=$DISPLAY_ENV DBUS_SESSION_BUS_ADDRESS=$DBUS_SESSION_BUS_ADDRESS \
-        notify-send \
-            -u critical \
-            --icon=/usr/share/icons/Yaru/24x24/apps/error-app.png \
-            "$TITLE" "$MESSAGE"
+    ENV_FILE="/run/user/$(id -u "$USERNAME")/session_env"
+
+    if [ -f "$ENV_FILE" ]; then
+        set -o allexport
+        source "$ENV_FILE"
+        set +o allexport
+        sudo -u "$USERNAME" DISPLAY="$DISPLAY" DBUS_SESSION_BUS_ADDRESS="$DBUS_SESSION_BUS_ADDRESS" \
+            notify-send -u critical --icon=error "$TITLE" "$MESSAGE"
+    fi
 }
 
 exec 3>&1 1>>"$LOG_FILE" 2>&1
