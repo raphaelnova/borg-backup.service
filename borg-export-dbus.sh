@@ -1,3 +1,5 @@
+# shellcheck shell=bash
+
 if [ -n "$DISPLAY" ] && [ -n "$DBUS_SESSION_BUS_ADDRESS" ]
 then
     export \
