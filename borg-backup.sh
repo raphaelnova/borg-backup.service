@@ -31,7 +31,10 @@ notify_user() {
   local message="$3"
   local env_file
 
-  [[ -z "$username" ]] && exit 0
+  if ! id "$username" >/dev/null 2>&1; then
+    log "Can't notify '$username' because user does not exist."
+    exit
+  fi
 
   env_file="/run/user/$(id -u "$username")/session_env"
 
@@ -103,7 +106,7 @@ read_options() {
         ;;
 
       -l | --log-file)
-        LOG_FILE="${2:-$CFG_LOG_FILE}"
+        LOG_FILE="$(realpath "$2")"
         shift 2
         ;;
 
@@ -180,13 +183,13 @@ backup() {
 }
 
 run_script() {
-  exec 1>>"$TMP_LOG_FILE" 2>&1
+  exec 3>&1 1>>"$TMP_LOG_FILE" 2>&1
 
   load_config "/etc/borg-backup.conf.sh"
 
-  # Default options (no dry-run, no custom log-file):
+  # Default options (no dry-run, config log-file):
   cmd() { "$@"; }
-  LOG_FILE=
+  LOG_FILE="$CFG_LOG_FILE"
 
   read_options "$@"
 

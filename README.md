@@ -2,7 +2,7 @@
 A Systemd service that runs `borg` periodically.
 
 ## Script usage
-´´´
+```
 Usage: borg-backup.sh [OPTIONS]
 
 Options:
@@ -13,7 +13,7 @@ Examples:
   ./borg-backup.sh
   ./borg-backup.sh --dry-run
   ./borg-backup.sh --dry-run --log-file=test.log
-´´´
+```
 
 ## TODO
 - Use associative arrays to eliminate global vars
