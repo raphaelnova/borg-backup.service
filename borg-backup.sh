@@ -1,95 +1,201 @@
 #!/bin/bash
 
-set -o errtrace -o errexit -o nounset -o pipefail
+set -o errexit -o nounset -o pipefail
 
-TARGETS=(
-   /home
-   /opt
-   /etc
-)
-# PARTITION
-DISK_PATH="/dev/disk/by-id/usb-StorageModel-0:0" # /dev/sdX
-LUKS_PART_PATH="/dev/disk/by-uuid/00000000-0000-0000-0000-000000000000" # /dev/sdX1
-DEVICE_UUID=00000000-0000-0000-0000-000000000000
-DEVICE_PATH="/dev/disk/by-uuid/${DEVICE_UUID}" # Decrypted FS
+DRY_RUN="false"
 
-LOG_FILE="/var/log/borg-backup.log"
-if [[ "${1-}" == "--dry-run" ]]
-then
-    run () { echo "\$ $*"; }
-    LOG_FILE="${2-/tmp/borg-backup-test.log}"
-    echo "Dry-run mode enabled: No changes will be made."
-else
-    run () { "$@"; }
-fi
-
-# This function is called from a trap, Shellcheck can't detect it
-# shellcheck disable=SC2329
-notify_user () {
-    USERNAME="$1"
-    TITLE="$2"
-    MESSAGE="$3"
-
-    ENV_FILE="/run/user/$(id -u "$USERNAME")/session_env"
-
-    if [ -f "$ENV_FILE" ]; then
-        set -o allexport
-        # Shellcheck can't check path determined at runtime
-        # shellcheck source=/dev/null
-        source "$ENV_FILE"
-        set +o allexport
-        sudo -u "$USERNAME" DISPLAY="$DISPLAY" DBUS_SESSION_BUS_ADDRESS="$DBUS_SESSION_BUS_ADDRESS" \
-            notify-send -u critical --icon=error "$TITLE" "$MESSAGE"
-    fi
+TMP_LOG_FILE=$(mktemp /tmp/borg-backup-log.XXXXX)
+log() {
+  echo "[$(date +%FT%T)]" "$@"
 }
 
-exec 3>&1 1>>"$LOG_FILE" 2>&1
+load_config() {
+  local config_file="$1"
 
-# This function is called from a trap, Shellcheck can't detect it
-# shellcheck disable=SC2329
-err_report () {
-    echo "ERROR: Borg backup script failed, check $LOG_FILE for details." >&3
-    notify_user raphael "Borg Backup" "Backup failed! Check the logs for more details."
-}
-trap '[ "$?" -eq 0 ] || err_report' ERR EXIT INT TERM
-
-log () {
-    echo "[$(date +%FT%T)]" "$@"
-}
-
-log "Starting Borg backup script."
->>>>>>> 9b49d1f (Refactoring with strict mode, better logging and dry-run mode.)
-
-if [ ! -b "${DEVICE_PATH}" ]
-then
-    log "Device UUID=${DEVICE_UUID} not found. Skipping backup."
+  if [[ ! -f "$config_file" ]]; then
+    log "Config file not found: $config_file"
     exit 1
-fi
+  fi
 
-BACKUP_PATH="$(findmnt -noTARGET ${DEVICE_PATH})/borg"
-ARCHIVE="${BACKUP_PATH}::backup-$(date +%F-%H%M%S)"
+  log "Reading config from $config_file"
+  # Shellcheck can't check path determined at runtime
+  # shellcheck source=/dev/null
+  source "$config_file"
+}
 
-log "Backing up data to $ARCHIVE..."
-run borg create --stats "$ARCHIVE" "${TARGETS[@]}"
-log "Backup completed successfully."
+# Called from a trap, Shellcheck can't detect it
+# shellcheck disable=SC2329
+notify_user() {
+  local username="$1"
+  local title="$2"
+  local message="$3"
+  local env_file
 
-# Prune old backups
-# (keep last 7 daily, last 4 weekly, last 6 monthly)
-run borg prune -v --list "$BACKUP_PATH" \
+  [[ -z "$username" ]] && exit 0
+
+  env_file="/run/user/$(id -u "$username")/session_env"
+
+  if [[ -f "$env_file" ]]; then
+    set -o allexport
+    # Shellcheck can't check path determined at runtime
+    # shellcheck source=/dev/null
+    source "$env_file"
+    set +o allexport
+    sudo -u "$username" \
+      DISPLAY="$DISPLAY" \
+      DBUS_SESSION_BUS_ADDRESS="$DBUS_SESSION_BUS_ADDRESS" \
+      notify-send -u critical --icon=error "$title" "$message"
+  fi
+}
+
+# Called from a trap, Shellcheck can't detect it
+# shellcheck disable=SC2329
+err_report() {
+  echo -n "ERROR: Borg backup script failed. " >&3
+  echo "Check '${LOG_FILE:-journalctl}' for details." >&3
+
+  if [[ -f "${TMP_LOG_FILE:-}" ]]; then
+    if [[ -f "${LOG_FILE:-}" ]]; then
+      cat "$TMP_LOG_FILE" >>"${LOG_FILE}"
+    else
+      cat "$TMP_LOG_FILE" >&3
+    fi
+    rm "$TMP_LOG_FILE"
+  fi
+
+  notify_user \
+    "${CFG_ADMIN_USER:-}" \
+    "Borg Backup" \
+    "Backup failed! Check the logs for more details."
+}
+trap '[[ "$?" == 0 ]] || err_report' ERR EXIT INT TERM
+
+read_options() {
+  local tmp_getopt_err
+  local options
+
+  tmp_getopt_err="$(mktemp /tmp/borg-getopt.err.XXXXX)"
+  options="$(
+    getopt -n "$0" \
+      -o dl: \
+      -l dry-run,log-file: \
+      -- "$@" \
+      2>"$tmp_getopt_err"
+  )"
+
+  if [[ $? != 0 || -s $tmp_getopt_err ]]; then
+    echo "Failed to read options: $*"
+    cat "$tmp_getopt_err"
+    rm "$tmp_getopt_err"
+    exit 1
+  fi
+  rm "$tmp_getopt_err"
+
+  eval set -- "$options"
+
+  while true; do
+    case "$1" in
+      -d | --dry-run)
+        log "Dry-run mode enabled: No changes will be made."
+        DRY_RUN="true"
+        cmd() { log "\$ $*"; }
+        shift
+        ;;
+
+      -l | --log-file)
+        LOG_FILE="${2:-$CFG_LOG_FILE}"
+        shift 2
+        ;;
+
+      --)
+        shift
+        break
+        ;;
+
+      *)
+        log "Invalid option: $1"
+        exit 1
+        ;;
+    esac
+  done
+}
+
+backup() {
+  log "Starting Borg backup script."
+
+  local device_path
+  local backup_path
+  local archive
+
+  device_path="/dev/disk/by-uuid/${CFG_DEVICE_UUID}" # Decrypted FS
+  if [[ "$DRY_RUN" == "false" ]]; then
+    if [[ ! -b "${device_path}" ]]; then
+      log "Device UUID=${CFG_DEVICE_UUID} not found. Skipping backup."
+      exit 1
+    else
+      backup_path="$(findmnt -noTARGET "${device_path}")${CFG_BACKUP_PATH}"
+    fi
+  else
+    backup_path="/mnt/dry_run_device${CFG_BACKUP_PATH}"
+  fi
+
+  archive="${backup_path}::backup-$(date +%F-%H%M%S)"
+
+  log "Backing up data to $archive..."
+  cmd borg create --stats "$archive" "${CFG_BACKUP_TARGETS[@]}"
+  log "Backup completed successfully."
+
+  # Prune old backups
+  # (keep last 7 daily, last 4 weekly, last 6 monthly)
+  cmd borg prune -v --list "$backup_path" \
     --keep-daily=7 \
     --keep-weekly=4 \
     --keep-monthly=6
 
-log "Pruning completed. Removing drive..."
+  log "Pruning completed. Removing drive..."
 
-run sync || { log "Sync failed. Exiting."; exit 1; }
-run udisksctl unmount -b $DEVICE_PATH \
-     || { log "Unmount failed. Exiting."; exit 1; }
-run udisksctl lock -b $LUKS_PART_PATH \
-     || { log "LUKS lock failed. Exiting."; exit 1; }
-run udisksctl power-off -b $DISK_PATH \
-     || { log "Disk power-off failed. Exiting."; exit 1; }
+  cmd sync || {
+    log "Disk sync failed. Exiting."
+    exit 1
+  }
+  cmd udisksctl unmount -b "$device_path" ||
+    {
+      log "Partition unmount failed. Exiting."
+      exit 1
+    }
+  cmd udisksctl lock -b "/dev/disk/by-uuid/$CFG_LUKS_UUID" ||
+    {
+      log "LUKS lock failed. Exiting."
+      exit 1
+    }
+  cmd udisksctl power-off -b "/dev/disk/by-id/$CFG_DISK_ID" ||
+    {
+      log "Disk power-off failed. Exiting."
+      exit 1
+    }
 
-log "Drive removed safely."
+  log "Drive removed safely."
 
-exit 0
+  exit 0
+}
+
+run_script() {
+  exec 1>>"$TMP_LOG_FILE" 2>&1
+
+  load_config "/etc/borg-backup.conf.sh"
+
+  # Default options (no dry-run, no custom log-file):
+  cmd() { "$@"; }
+  LOG_FILE=
+
+  read_options "$@"
+
+  exec 1>>"$LOG_FILE" 2>&1
+  cat "$TMP_LOG_FILE"
+  rm "$TMP_LOG_FILE"
+  unset TMP_LOG_FILE
+
+  backup
+}
+
+run_script "$@"

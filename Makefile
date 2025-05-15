@@ -6,6 +6,7 @@ SCRIPT_DEST := /usr/local/bin/borg-backup.sh
 SERVICE_DEST := /etc/systemd/system/borg-backup.service
 TIMER_DEST := /etc/systemd/system/borg-backup.timer
 DBUS_DEST := /etc/profile.d/borg-export-dbus.sh
+CONFIG_DEST := /etc/borg-backup.conf.sh
 
 .PHONY: all check install uninstall
 
@@ -13,6 +14,9 @@ all: install
 
 check:
 	shellcheck *.sh
+
+format:
+	shfmt -i 2 -ci -w borg-backup.sh
 
 install:
 	if [[ $$EUID -ne 0 ]]; then
@@ -26,6 +30,11 @@ install:
 	install -v -m 644 -o root -g root borg-backup.service "$(SERVICE_DEST)"
 	install -v -m 644 -o root -g root borg-backup.timer "$(TIMER_DEST)"
 	install -v -m 644 -o root -g root borg-export-dbus.sh "$(DBUS_DEST)"
+	if [[ ! -f $(CONFIG_DEST) ]]; then
+	    install -v -m 600 -o root -g root borg-backup.conf.sh "$(CONFIG_DEST)"
+	else
+	    echo "'$(CONFIG_DEST)' already exists, leaving as it is"
+	fi
 	
 	echo "Reloading systemd daemon..."
 	systemctl daemon-reload
