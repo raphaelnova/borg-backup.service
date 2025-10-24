@@ -145,7 +145,13 @@ backup() {
   archive="${backup_path}::backup-$(date +%F-%H%M%S)"
 
   log "Backing up data to $archive..."
-  cmd borg create --stats "$archive" "${CFG_BACKUP_TARGETS[@]}"
+  cmd borg create \
+      --stats \
+      --exclude-caches \
+      --exclude "${CFG_EXCLUDE_TARGETS[@]}" \
+      "$archive" \
+      "${CFG_BACKUP_TARGETS[@]}" \
+    || [[ $? -eq 1 ]] # borg returns 1 on warnings and errexit doesn't like it
   log "Backup completed successfully."
 
   # Prune old backups

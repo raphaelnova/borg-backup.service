@@ -8,6 +8,14 @@ CFG_BACKUP_TARGETS=(
    /opt
    /etc
 )
+CFG_EXCLUDE_TARGETS=(
+  /home/*/.cache
+  /home/*/.local/share
+  /home/*/.local/state
+  **/.venv
+  **/venv
+  **/node_modules
+)
 # /dev/disk/by-id/${CFG_DISK_ID} --> /dev/sdX
 CFG_DISK_ID="usb-StorageModel-IDS-0:0"
 # /dev/disk/by-uuid/${CFG_LUKS_UUID} --> /dev/sdX1

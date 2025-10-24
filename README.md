@@ -18,5 +18,6 @@ Examples:
 ## TODO
 - Use associative arrays to eliminate global vars
 - Parameterize the config file (egg-and-chicken problem with `read_options`)
+- Check if the mountpoint is being used before ejecting (e.g. open editor)
 - Work with non-encrypted devices (don't assume LUKS)
 
